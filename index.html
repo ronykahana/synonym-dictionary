@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Synonym Dictionary</title>
-<meta name="claude:search" content="A personal synonym dictionary and text checker. You add words, phrases or whole paragraphs with their alternatives, tag each with topics and an optional year, then paste text, pick tags, and get line-by-line suggestions you can apply with one click. It looks like a clean editor's proof sheet with highlighted matches, similar to a thesaurus or a find-and-replace style guide.">
+<meta name="claude:search" content="A personal synonym dictionary and text checker. You add words, phrases or whole paragraphs with their alternatives, tag each with topics and an optional year, then paste text, pick tags, and get line-by-line suggestions you can apply with one click. A button asks Claude to suggest topic tags for entries. It looks like a clean editor's proof sheet with highlighted matches, similar to a thesaurus or a find-and-replace style guide.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -130,6 +130,10 @@ mark{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
 @media(max-width:600px){.two{grid-template-columns:minmax(0,1fr)}}
 details{margin-top:20px}summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
 #msg{min-height:1.5em;font-size:14px;margin-top:8px}
+.ai{border-color:var(--blue);color:var(--blue);background:var(--bluebg);font-weight:600;margin-top:8px}
+.ana{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;padding:10px 0;border-top:1px solid var(--line)}
+.ana:first-of-type{border-top:0}.ana b{font-family:Newsreader,Georgia,serif;font-size:18px;overflow-wrap:anywhere}
+.chip.new{border-style:dashed}
 </style>
 <main class="wrap" id="viewDict" hidden>
   <div class="grid">
@@ -150,6 +154,8 @@ details{margin-top:20px}summary{cursor:pointer;font-weight:600;min-height:44px;d
             <label for="fTopics">Topics — comma separated</label>
             <input id="fTopics" list="topicList" placeholder="legal, marketing">
             <datalist id="topicList"></datalist>
+            <button type="button" id="sugTopics" class="ai" hidden>Suggest topics</button>
+            <div class="chips" id="sugOut" style="margin-top:8px"></div>
           </div>
           <div class="field">
             <label for="fYear">Year — leave blank for none</label>
@@ -174,7 +180,13 @@ details{margin-top:20px}summary{cursor:pointer;font-weight:600;min-height:44px;d
     </section>
 
     <section aria-label="Entries">
-      <div class="bar"><h2 id="dictTitle">Entries</h2></div>
+      <div class="bar"><h2 id="dictTitle">Entries</h2>
+        <div class="row" id="anaRow" hidden>
+          <label class="check" style="margin:0"><input type="checkbox" id="anaAll"> Include tagged entries</label>
+          <button id="anaBtn" class="ai">Analyze topics</button>
+        </div>
+      </div>
+      <div id="anaPanel" class="card" hidden style="margin-bottom:16px"></div>
       <div class="two" style="margin-bottom:8px">
         <input id="q" type="search" placeholder="Search entries" aria-label="Search entries">
         <select id="dTopic" aria-label="Filter by topic"></select>
@@ -344,7 +356,7 @@ $('list').addEventListener('click', async ev => {
   if (ed) {
     const e = entries.find(x => x.id === ed.dataset.edit); if (!e) return;
     editing = e.id; $('fTerm').value = e.term; $('fSyn').value = e.synonyms.join('\n');
-    $('fTopics').value = (e.topics || []).join(', '); $('fYear').value = e.year ?? '';
+    $('fTopics').value = (e.topics || []).join(', '); $('fYear').value = e.year ?? ''; $('sugOut').innerHTML = '';
     $('formTitle').textContent = 'Edit entry'; $('saveBtn').textContent = 'Save changes'; $('cancelEdit').hidden = false;
     $('fTerm').focus(); window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -354,7 +366,7 @@ $('list').addEventListener('click', async ev => {
   }
 });
 function resetForm() {
-  editing = null; $('form').reset();
+  editing = null; $('form').reset(); $('sugOut').innerHTML = '';
   $('formTitle').textContent = 'Add an entry'; $('saveBtn').textContent = 'Add entry'; $('cancelEdit').hidden = true;
 }
 $('cancelEdit').onclick = resetForm;
@@ -383,6 +395,69 @@ $('importBtn').onclick = async () => {
   msg(`Imported ${n} entr${n === 1 ? 'y' : 'ies'}.`); $('io').value = '';
 };
 
+/* ---------- topic analysis (asks Claude) ---------- */
+let sample = null, anaRes = [];
+const normT = a => [...new Set((Array.isArray(a) ? a : []).map(t => String(t).trim().toLowerCase().slice(0, 30)).filter(Boolean))];
+const aiFail = (e, where) => {
+  if (e?.code === 'not_granted') { $('sugTopics').hidden = $('anaRow').hidden = true; return where('Topic analysis isn’t available here.'); }
+  where(e?.code === 'rate_limited' ? 'Too many requests. Try again in a minute.' : 'Couldn’t analyze topics. Try again.');
+};
+const RULES = 'You tag entries in a synonym dictionary with topic labels (subject areas or contexts where the wording is used, e.g. legal, marketing, casual, medical). Prefer the existing topics when they fit; otherwise create short lowercase labels of 1-3 words. Give 1 to 3 topics per entry.';
+$('sugTopics').onclick = async () => {
+  const term = $('fTerm').value.trim();
+  if (!term) return msg('Type the entry first.');
+  const b = $('sugTopics'); b.disabled = true; b.textContent = 'Analyzing…';
+  try {
+    const r = await sample.json(`${RULES}\nExisting topics: ${JSON.stringify(allTopics())}\nReturn only JSON: {"topics": ["..."]}\n\nEntry: ${JSON.stringify(term.slice(0, 1500))}\nReplacements: ${JSON.stringify($('fSyn').value.split('\n').map(s => s.trim()).filter(Boolean))}`, { modelTier: 'quick' });
+    const have = $('fTopics').value.split(',').map(t => t.trim().toLowerCase());
+    const tops = normT(r?.topics).filter(t => !have.includes(t)), known = allTopics();
+    $('sugOut').innerHTML = tops.length ? tops.map(t => `<button type="button" class="chip${known.includes(t) ? '' : ' new'}" data-add="${esc(t)}">+ ${esc(t)}</button>`).join('') : '<span class="mute">No new topics to suggest.</span>';
+  } catch (e) { aiFail(e, msg); }
+  b.disabled = false; b.textContent = 'Suggest topics';
+};
+$('sugOut').addEventListener('click', ev => {
+  const c = ev.target.closest('[data-add]'); if (!c) return;
+  const cur = $('fTopics').value.split(',').map(t => t.trim()).filter(Boolean);
+  if (!cur.map(t => t.toLowerCase()).includes(c.dataset.add)) cur.push(c.dataset.add);
+  $('fTopics').value = cur.join(', '); c.remove();
+});
+function renderAna(note) {
+  const p = $('anaPanel'); p.hidden = false;
+  if (note) { p.innerHTML = `<p class="mute" style="margin:0 0 10px">${esc(note)}</p><button id="anaClose">Close</button>`; return; }
+  const known = allTopics();
+  p.innerHTML = `<h3 style="font-size:22px;margin-bottom:6px">Suggested topics</h3><p class="mute" style="margin:0 0 8px">Tap a topic to leave it out. Dashed topics are new.</p>` +
+    anaRes.map((r, i) => { const e = entries.find(x => x.id === r.id); return e ? `<div class="ana"><b>${esc(e.term.length > 80 ? e.term.slice(0, 80) + '…' : e.term)}</b><div class="chips">${r.topics.map(t => `<button class="chip${known.includes(t) ? '' : ' new'}" data-r="${i}" data-t="${esc(t)}" aria-pressed="${r.on.has(t)}">${esc(t)}</button>`).join('') || '<span class="mute">Nothing new</span>'}</div></div>` : ''; }).join('') +
+    `<div class="row" style="margin-top:12px"><button class="primary" id="anaApply">Apply selected</button><button id="anaClose">Close</button></div>`;
+}
+$('anaBtn').onclick = async () => {
+  const targets = entries.filter(e => $('anaAll').checked || !(e.topics || []).length).slice(0, 150);
+  if (!targets.length) return renderAna('Every entry already has topics. Tick “Include tagged entries” to analyze them again.');
+  const b = $('anaBtn'); b.disabled = true; b.textContent = `Analyzing ${targets.length}…`;
+  try {
+    const r = await sample.json(`${RULES}\nExisting topics: ${JSON.stringify(allTopics())}\nReturn only JSON: {"results": [{"id": "...", "topics": ["..."]}]} with one result per entry, using the given ids.\n\nEntries:\n${JSON.stringify(targets.map(e => ({ id: e.id, entry: e.term.slice(0, 300), replacements: e.synonyms.slice(0, 8), current: e.topics })))}`, { modelTier: 'default' });
+    anaRes = (Array.isArray(r?.results) ? r.results : []).map(x => {
+      const e = targets.find(t => t.id === String(x?.id)); if (!e) return null;
+      const tops = normT(x.topics).filter(t => !(e.topics || []).includes(t));
+      return { id: e.id, topics: tops, on: new Set(tops) };
+    }).filter(Boolean);
+    anaRes.length ? renderAna() : renderAna('No suggestions came back. Try again.');
+  } catch (e) { aiFail(e, renderAna); }
+  b.disabled = false; b.textContent = 'Analyze topics';
+};
+$('anaPanel').addEventListener('click', async ev => {
+  const c = ev.target.closest('[data-r]');
+  if (c) { const r = anaRes[+c.dataset.r]; r.on.has(c.dataset.t) ? r.on.delete(c.dataset.t) : r.on.add(c.dataset.t); c.setAttribute('aria-pressed', r.on.has(c.dataset.t)); return; }
+  if (ev.target.id === 'anaClose') { $('anaPanel').hidden = true; anaRes = []; return; }
+  if (ev.target.id === 'anaApply') {
+    ev.target.disabled = true; let n = 0;
+    for (const r of anaRes) {
+      const e = entries.find(x => x.id === r.id); if (!e || !r.on.size) continue;
+      try { await put(e.id, clean({ ...e, topics: [...(e.topics || []), ...r.on] })); n++; } catch (x) { break; }
+    }
+    anaRes = []; renderAna(`Updated topics on ${n} entr${n === 1 ? 'y' : 'ies'}.`);
+  }
+});
+
 /* ---------- routing & boot ---------- */
 function route() {
   const d = location.hash === '#dictionary';
@@ -395,6 +470,12 @@ function renderAll() { renderFilters(); renderList(); renderCheck(); }
 
 try { $('src').value = localStorage.getItem(LS + '.draft') || ''; } catch (e) {}
 entries = loadLocal(); route(); renderAll();
+
+(async () => {
+  const u = window.claude && typeof window.claude.use === 'function' ? window.claude.use('sample') : null;
+  try { sample = u ? await u : null; } catch (e) { sample = null; }
+  if (sample) { $('sugTopics').hidden = false; $('anaRow').hidden = false; }
+})();
 
 (async () => {
   const use = window.claude && typeof window.claude.use === 'function' ? window.claude.use('db') : null;
