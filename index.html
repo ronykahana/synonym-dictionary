@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Synonym Dictionary</title>
-<meta name="claude:search" content="A personal synonym dictionary and text checker. You add words, phrases or whole paragraphs with their alternatives, tag each with topics and an optional year, then paste text, pick tags, and get line-by-line suggestions you can apply with one click. You can also paste many lines at once, one entry per line. Buttons ask Claude to suggest synonyms and topic tags for entries. It looks like a clean editor's proof sheet with highlighted matches, similar to a thesaurus or a find-and-replace style guide.">
+<meta name="claude:search" content="A personal synonym dictionary and text checker. You add words, phrases or whole paragraphs with their alternatives, tag each with topics and an optional year, then paste text, pick tags, and get line-by-line suggestions you can apply with one click. You can also paste many lines at once, one entry per line, or exported JSON. Buttons ask Claude to suggest synonyms and topic tags for entries. It looks like a clean editor's proof sheet with highlighted matches, similar to a thesaurus or a find-and-replace style guide.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -155,7 +155,7 @@ details{margin-top:20px}summary{cursor:pointer;font-weight:600;min-height:44px;d
         </div>
         <div class="two">
           <div class="field">
-            <label for="fTopics">Topics — comma separated</label>
+            <label for="fTopics">Topics — separate with commas or semicolons</label>
             <input id="fTopics" list="topicList" placeholder="legal, marketing">
             <datalist id="topicList"></datalist>
             <button type="button" id="sugTopics" class="ai" hidden>Suggest topics</button>
@@ -174,7 +174,7 @@ details{margin-top:20px}summary{cursor:pointer;font-weight:600;min-height:44px;d
       </form>
       <details id="bulkBox">
         <summary>Add many at once — one entry per line</summary>
-        <p class="mute" style="margin-top:0">Write each entry on its own line, with its replacements after <b>=</b>, <b>→</b>, <b>:</b> or a tab, separated by commas. Use <b>;</b> between replacements that contain commas. Lines without replacements can be filled by Claude.</p>
+        <p class="mute" style="margin-top:0">Write each entry on its own line, with its replacements after <b>=</b>, <b>→</b>, <b>:</b> or a tab, separated by commas. Use <b>;</b> between replacements that contain commas. Lines without replacements can be filled by Claude. You can also paste exported JSON here.</p>
         <textarea id="bulk" rows="6" placeholder="utilize = use, employ&#10;in order to → to&#10;at this point in time: now, currently&#10;leverage"></textarea>
         <div class="two" style="margin-top:12px">
           <div class="field"><label for="bTopics">Topics for all — optional</label><input id="bTopics" list="topicList" placeholder="style"></div>
@@ -230,7 +230,7 @@ function clean(x) {
   const syn = (Array.isArray(x.synonyms) ? x.synonyms : []).map(s => String(s).trim()).filter(Boolean);
   const yr = x.year === '' || x.year == null || isNaN(+x.year) ? null : Math.trunc(+x.year);
   return { term: String(x.term || '').trim(), synonyms: [...new Set(syn)],
-    topics: [...new Set((Array.isArray(x.topics) ? x.topics : []).map(t => String(t).trim().toLowerCase()).filter(Boolean))],
+    topics: [...new Set((Array.isArray(x.topics) ? x.topics : []).flatMap(t => String(t).split(/[,;]/)).map(t => t.trim().toLowerCase()).filter(Boolean))],
     year: yr, updated: Date.now() };
 }
 async function put(id, body) {
@@ -473,15 +473,29 @@ function parseLine(l) {
 }
 function renderBulk() {
   const ok = bItems.filter(b => b.synonyms.length).length;
-  $('bOut').innerHTML = bItems.length ? bItems.map(b => `<div class="bl"><b>${esc(b.term.length > 120 ? b.term.slice(0, 120) + '…' : b.term)}</b> → ${b.synonyms.length ? esc(b.synonyms.join(' · ')) : '<span class="warn">no replacements — will be skipped</span>'}${b.existing ? ' <span class="note">(adds to existing entry)</span>' : ''}</div>`).join('') +
+  $('bOut').innerHTML = bItems.length ? bItems.map(b => `<div class="bl"><b>${esc(b.term.length > 120 ? b.term.slice(0, 120) + '…' : b.term)}</b> → ${b.synonyms.length ? esc(b.synonyms.join(' · ')) : '<span class="warn">no replacements — will be skipped</span>'}${(b.topics || []).length || b.year != null ? ` <span class="note">[${esc([...(b.topics || []), b.year ?? ''].filter(x => x !== '').join(' · '))}]</span>` : ''}${b.existing ? ' <span class="note">(adds to existing entry)</span>' : ''}</div>`).join('') +
     `<div class="row" style="margin-top:12px"><button type="button" class="primary" id="bAdd" ${ok ? '' : 'disabled'}>Add ${ok} entr${ok === 1 ? 'y' : 'ies'}</button><button type="button" id="bCancel">Cancel</button></div>` : '<p class="mute">Nothing to add — type at least one line.</p>';
 }
 $('bPrev').onclick = async () => {
-  const map = new Map();
-  for (const l of $('bulk').value.split('\n')) {
-    const p = parseLine(l); if (!p || !p.term) continue;
+  const map = new Map(), raw = $('bulk').value.trim();
+  let rows;
+  if (/^[\[{]/.test(raw)) {
+    // JSON: an array of entries, one object, or one object per line
+    try { const v = JSON.parse(raw); rows = Array.isArray(v) ? v : [v]; }
+    catch (e) {
+      try { rows = raw.split('\n').map(l => l.trim().replace(/,$/, '')).filter(l => l.startsWith('{')).map(l => JSON.parse(l)); }
+      catch (x) { $('bOut').innerHTML = '<p class="warn">This looks like JSON but has an error. Check its brackets, commas and quotes.</p>'; return; }
+    }
+    rows = rows.filter(x => x && typeof x === 'object').map(x => ({ term: String(x.term ?? x.entry ?? '').trim(),
+      synonyms: (Array.isArray(x.synonyms) ? x.synonyms : typeof x.synonyms === 'string' ? x.synonyms.split(/[;,]/) : []).map(s => String(s).trim()).filter(Boolean),
+      topics: Array.isArray(x.topics) ? x.topics.map(String) : typeof x.topics === 'string' ? [x.topics] : [],
+      year: x.year === '' || x.year == null || isNaN(+x.year) ? null : +x.year }));
+  } else rows = raw.split('\n').map(parseLine).filter(Boolean).map(p => ({ ...p, topics: [], year: null }));
+  for (const p of rows) {
+    if (!p.term) continue;
     const k = p.term.toLowerCase(), cur = map.get(k);
-    if (cur) cur.synonyms = [...new Set([...cur.synonyms, ...p.synonyms])]; else map.set(k, p);
+    if (cur) { cur.synonyms = [...new Set([...cur.synonyms, ...p.synonyms])]; cur.topics = [...new Set([...cur.topics, ...p.topics])]; cur.year ??= p.year; }
+    else map.set(k, p);
   }
   bItems = [...map.values()].map(p => ({ ...p, existing: entries.find(e => e.term.toLowerCase() === p.term.toLowerCase()) || null }));
   const missing = bItems.filter(b => !b.synonyms.length).slice(0, 100);
@@ -508,8 +522,9 @@ $('bOut').addEventListener('click', async ev => {
     if (!b.synonyms.length) continue;
     const e = b.existing && entries.find(x => x.id === b.existing.id);
     try {
-      if (e) await put(e.id, clean({ ...e, synonyms: [...e.synonyms, ...b.synonyms], topics: [...(e.topics || []), ...topics], year: e.year ?? year }));
-      else await put(newId(), clean({ term: b.term, synonyms: b.synonyms, topics, year }));
+      const t = [...topics, ...(b.topics || [])], y = b.year ?? (year === '' ? null : year);
+      if (e) await put(e.id, clean({ ...e, synonyms: [...e.synonyms, ...b.synonyms], topics: [...(e.topics || []), ...t], year: e.year ?? y }));
+      else await put(newId(), clean({ term: b.term, synonyms: b.synonyms, topics: t, year: y }));
       n++;
     } catch (x) { msg(x?.code === 'quota_exceeded' ? 'The dictionary is full.' : 'Some entries could not be saved.'); break; }
   }
