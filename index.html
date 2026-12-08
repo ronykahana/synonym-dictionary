@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Synonym Dictionary</title>
-<meta name="claude:search" content="A personal synonym dictionary and text checker. You add words, phrases or whole paragraphs with their alternatives, tag each with topics and an optional year, then paste text, pick tags, and get line-by-line suggestions you can apply with one click. A button asks Claude to suggest topic tags for entries. It looks like a clean editor's proof sheet with highlighted matches, similar to a thesaurus or a find-and-replace style guide.">
+<meta name="claude:search" content="A personal synonym dictionary and text checker. You add words, phrases or whole paragraphs with their alternatives, tag each with topics and an optional year, then paste text, pick tags, and get line-by-line suggestions you can apply with one click. Buttons ask Claude to suggest synonyms and topic tags for entries. It looks like a clean editor's proof sheet with highlighted matches, similar to a thesaurus or a find-and-replace style guide.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -148,6 +148,8 @@ details{margin-top:20px}summary{cursor:pointer;font-weight:600;min-height:44px;d
           <label for="fSyn">Replacements — one per line</label>
           <textarea id="fSyn" rows="4" required placeholder="use&#10;employ"></textarea>
           <p class="mute" style="margin:6px 0 0">Entries work both ways: any of these found in your text suggests the others.</p>
+          <button type="button" id="sugSyn" class="ai" hidden>Suggest synonyms</button>
+          <div class="chips" id="synOut" style="margin-top:8px"></div>
         </div>
         <div class="two">
           <div class="field">
@@ -356,7 +358,7 @@ $('list').addEventListener('click', async ev => {
   if (ed) {
     const e = entries.find(x => x.id === ed.dataset.edit); if (!e) return;
     editing = e.id; $('fTerm').value = e.term; $('fSyn').value = e.synonyms.join('\n');
-    $('fTopics').value = (e.topics || []).join(', '); $('fYear').value = e.year ?? ''; $('sugOut').innerHTML = '';
+    $('fTopics').value = (e.topics || []).join(', '); $('fYear').value = e.year ?? ''; $('sugOut').innerHTML = ''; $('synOut').innerHTML = '';
     $('formTitle').textContent = 'Edit entry'; $('saveBtn').textContent = 'Save changes'; $('cancelEdit').hidden = false;
     $('fTerm').focus(); window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -366,7 +368,7 @@ $('list').addEventListener('click', async ev => {
   }
 });
 function resetForm() {
-  editing = null; $('form').reset(); $('sugOut').innerHTML = '';
+  editing = null; $('form').reset(); $('sugOut').innerHTML = ''; $('synOut').innerHTML = '';
   $('formTitle').textContent = 'Add an entry'; $('saveBtn').textContent = 'Add entry'; $('cancelEdit').hidden = true;
 }
 $('cancelEdit').onclick = resetForm;
@@ -399,7 +401,7 @@ $('importBtn').onclick = async () => {
 let sample = null, anaRes = [];
 const normT = a => [...new Set((Array.isArray(a) ? a : []).map(t => String(t).trim().toLowerCase().slice(0, 30)).filter(Boolean))];
 const aiFail = (e, where) => {
-  if (e?.code === 'not_granted') { $('sugTopics').hidden = $('anaRow').hidden = true; return where('Topic analysis isn’t available here.'); }
+  if (e?.code === 'not_granted') { $('sugTopics').hidden = $('anaRow').hidden = $('sugSyn').hidden = true; return where('Topic analysis isn’t available here.'); }
   where(e?.code === 'rate_limited' ? 'Too many requests. Try again in a minute.' : 'Couldn’t analyze topics. Try again.');
 };
 const RULES = 'You tag entries in a synonym dictionary with topic labels (subject areas or contexts where the wording is used, e.g. legal, marketing, casual, medical). Prefer the existing topics when they fit; otherwise create short lowercase labels of 1-3 words. Give 1 to 3 topics per entry.';
@@ -420,6 +422,29 @@ $('sugOut').addEventListener('click', ev => {
   const cur = $('fTopics').value.split(',').map(t => t.trim()).filter(Boolean);
   if (!cur.map(t => t.toLowerCase()).includes(c.dataset.add)) cur.push(c.dataset.add);
   $('fTopics').value = cur.join(', '); c.remove();
+});
+const curSyn = () => $('fSyn').value.split('\n').map(s => s.trim()).filter(Boolean);
+$('sugSyn').onclick = async () => {
+  const term = $('fTerm').value.trim();
+  if (!term) return msg('Type the entry first.');
+  const b = $('sugSyn'); b.disabled = true; b.textContent = 'Thinking…';
+  try {
+    const have = curSyn(), tops = $('fTopics').value.split(',').map(t => t.trim()).filter(Boolean), yr = $('fYear').value.trim();
+    const r = await sample.json(`You suggest replacements for an entry in a personal synonym dictionary used to reword text. The entry can be a word, a phrase or a paragraph. For a word or phrase, give up to 8 synonyms or alternative phrasings with the same meaning and part of speech. For a paragraph, give up to 3 rewordings that keep the meaning. Fit the topics and year if given (the year is when the wording applies). Leave out anything already listed. Return only JSON: {"synonyms": ["..."]}\n\nEntry: ${JSON.stringify(term.slice(0, 3000))}\nAlready listed: ${JSON.stringify(have)}\nTopics: ${JSON.stringify(tops)}\nYear: ${yr ? JSON.stringify(yr) : 'none'}`, { modelTier: 'quick' });
+    const low = [term, ...have].map(s => s.toLowerCase());
+    const out = [...new Set((Array.isArray(r?.synonyms) ? r.synonyms : []).map(s => String(s).trim()).filter(s => s && !low.includes(s.toLowerCase())))];
+    $('synOut').innerHTML = out.length ? out.map(s => `<button type="button" class="chip" data-syn="${esc(s)}">+ ${esc(s.length > 90 ? s.slice(0, 90) + '…' : s)}</button>`).join('') + (out.length > 1 ? `<button type="button" class="chip" data-syn-all>Add all</button>` : '') : '<span class="mute">No new synonyms to suggest.</span>';
+  } catch (e) { aiFail(e, msg); }
+  b.disabled = false; b.textContent = 'Suggest synonyms';
+};
+$('synOut').addEventListener('click', ev => {
+  const all = ev.target.closest('[data-syn-all]'), c = ev.target.closest('[data-syn]');
+  const picks = all ? [...$('synOut').querySelectorAll('[data-syn]')] : c ? [c] : [];
+  if (!picks.length) return;
+  const cur = curSyn();
+  for (const p of picks) { if (!cur.some(s => s.toLowerCase() === p.dataset.syn.toLowerCase())) cur.push(p.dataset.syn); p.remove(); }
+  $('fSyn').value = cur.join('\n');
+  if (!$('synOut').querySelector('[data-syn]')) $('synOut').innerHTML = '';
 });
 function renderAna(note) {
   const p = $('anaPanel'); p.hidden = false;
@@ -474,7 +499,7 @@ entries = loadLocal(); route(); renderAll();
 (async () => {
   const u = window.claude && typeof window.claude.use === 'function' ? window.claude.use('sample') : null;
   try { sample = u ? await u : null; } catch (e) { sample = null; }
-  if (sample) { $('sugTopics').hidden = false; $('anaRow').hidden = false; }
+  if (sample) { $('sugTopics').hidden = false; $('anaRow').hidden = false; $('sugSyn').hidden = false; }
 })();
 
 (async () => {
