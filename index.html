@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Synonym Dictionary</title>
+<meta name="claude:search" content="A personal synonym dictionary and text checker. You add words, phrases or whole paragraphs with their alternatives, tag each with topics and an optional year, then paste text, pick tags, and get line-by-line suggestions you can apply with one click. It looks like a clean editor's proof sheet with highlighted matches, similar to a thesaurus or a find-and-replace style guide.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a working editor's tool, calm and exact.
+   IDEA: a proof sheet — your text with marked words and margin suggestions.
+   PICTURE: the pasted text itself, line by line, highlights and pencil chips.
+   COLOUR and TYPE: white paper, ink, highlighter yellow, blue pencil; Newsreader headwords, Inter body.
+   LAYOUT: tabs on top; Check = input column + results; Dictionary = add form + list. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121318);--ink:light-dark(#16181d,#ecebe6);--mute:light-dark(#5d616b,#a3a6ae);--line:light-dark(#e3e4e8,#2b2d35);--panel:light-dark(#f6f7f9,#1a1c22);--hl:light-dark(#ffe45c,#7a6514);--blue:light-dark(#2446c8,#8fa6ff);--bluebg:light-dark(#eaeefc,#1f2747);--red:light-dark(#b3261e,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Newsreader,Georgia,serif;font-weight:700;line-height:1.05;margin:0;text-wrap:balance}
+button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
+button{cursor:pointer;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);padding:0 16px}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.chip:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.primary{background:var(--blue);border-color:var(--blue);color:light-dark(#fff,#0e1020);font-weight:600}
+input,select,textarea{width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+textarea{resize:vertical}label{display:block;font-weight:600;font-size:14px;margin-bottom:6px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}.mute{color:var(--mute);font-size:14px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{border-bottom:1px solid var(--line);padding:20px 0 0}
+.top{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px}
+header h1{font-size:clamp(32px,5vw,44px)}
+#status{font-size:13px}
+nav{display:flex;gap:4px;margin-top:16px}
+nav a{padding:10px 16px;text-decoration:none;color:var(--mute);font-weight:600;border-bottom:3px solid transparent;min-height:44px}
+nav a[aria-current=page]{color:var(--ink);border-color:var(--blue)}
+</style>
+<header>
+  <div class="wrap">
+    <div class="top">
+      <h1>Synonym dictionary</h1>
+      <span id="status" class="mute">Loading your dictionary…</span>
+    </div>
+    <nav>
+      <a href="#check" id="navCheck">Check text</a>
+      <a href="#dictionary" id="navDict">Dictionary <span id="count"></span></a>
+    </nav>
+  </div>
+</header>
+
+<style>
+main{padding:28px 0 64px}
+.grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:28px;align-items:start}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px}
+.field{margin-bottom:16px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--line);border-radius:999px;padding:0 14px;min-height:36px;font-size:14px;background:var(--bg)}
+.chip[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:light-dark(#fff,#0e1020)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.check{display:flex;gap:8px;align-items:center;font-weight:400;font-size:14px;margin:10px 0 0}
+.check input{width:20px;min-height:20px;height:20px}
+#src{min-height:260px;line-height:1.6}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px}
+.bar h2{font-size:26px}
+.ln{display:grid;grid-template-columns:2.5em minmax(0,1fr);gap:10px;padding:14px 0;border-top:1px solid var(--line)}
+.ln:first-child{border-top:0}
+.num{color:var(--mute);font-size:13px;text-align:right;padding-top:3px;font-variant-numeric:tabular-nums}
+.txt{white-space:pre-wrap;overflow-wrap:anywhere}
+.txt.dim{color:var(--mute)}
+mark{background:var(--hl);color:inherit;border-radius:3px;padding:0 2px}
+.sug{margin-top:8px;display:grid;gap:6px}
+.s{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:14px}
+.s b{font-weight:600}.arrow{color:var(--mute)}
+.alt{min-height:34px;padding:0 12px;border-radius:6px;border:1px dashed var(--blue);background:var(--bluebg);color:var(--blue);font-size:14px;font-weight:500}
+.tag{font-size:12px;color:var(--mute)}
+.empty{padding:32px 8px;text-align:center;color:var(--mute)}
+.result{margin-top:12px}
+</style>
+<main class="wrap" id="viewCheck">
+  <div class="grid">
+    <section class="card" aria-label="Your text and filters">
+      <div class="field">
+        <label for="src">Paste your text</label>
+        <textarea id="src" placeholder="Paste text here. Each line is checked on its own."></textarea>
+      </div>
+      <div class="field">
+        <label>Topics</label>
+        <div class="chips" id="topicChips"></div>
+        <p class="mute" id="topicHint" style="margin:8px 0 0">No topic selected means all topics.</p>
+      </div>
+      <div class="field" style="margin:0">
+        <label for="yearSel">Year</label>
+        <select id="yearSel"></select>
+        <label class="check"><input type="checkbox" id="incNull" checked> Also include entries with no year</label>
+      </div>
+    </section>
+
+    <section aria-label="Suggestions">
+      <div class="bar">
+        <h2 id="sumTitle">Suggestions</h2>
+        <div class="row">
+          <label class="check" style="margin:0"><input type="checkbox" id="onlyHits" checked> Only lines with matches</label>
+          <button id="undo" disabled>Undo</button>
+          <button id="copy" class="primary">Copy text</button>
+        </div>
+      </div>
+      <div id="lines"></div>
+    </section>
+  </div>
+</main>
+
+<style>
+.dl{display:grid;gap:0}
+.ent{padding:16px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 16px}
+.ent h3{font-size:22px;overflow-wrap:anywhere}
+.ent h3.para{font-size:17px;font-family:Inter,sans-serif;font-weight:500;line-height:1.5}
+.syns{grid-column:1;overflow-wrap:anywhere}
+.meta{grid-column:1;display:flex;flex-wrap:wrap;gap:6px}
+.pill{font-size:13px;padding:2px 10px;border-radius:999px;background:var(--panel);border:1px solid var(--line);white-space:nowrap}
+.pill.y{border-color:var(--blue);color:var(--blue)}
+.acts{grid-row:1 / span 3;grid-column:2;display:flex;flex-direction:column;gap:6px}
+@media(max-width:600px){.ent{grid-template-columns:minmax(0,1fr)}.acts{grid-row:auto;grid-column:1;flex-direction:row}}
+.del{color:var(--red)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+@media(max-width:600px){.two{grid-template-columns:minmax(0,1fr)}}
+details{margin-top:20px}summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+#msg{min-height:1.5em;font-size:14px;margin-top:8px}
+</style>
+<main class="wrap" id="viewDict" hidden>
+  <div class="grid">
+    <section class="card" aria-label="Add or edit entry">
+      <h2 id="formTitle" style="font-size:26px;margin-bottom:16px">Add an entry</h2>
+      <form id="form">
+        <div class="field">
+          <label for="fTerm">Word, phrase or paragraph</label>
+          <textarea id="fTerm" rows="2" required placeholder="e.g. utilize"></textarea>
+        </div>
+        <div class="field">
+          <label for="fSyn">Replacements — one per line</label>
+          <textarea id="fSyn" rows="4" required placeholder="use&#10;employ"></textarea>
+          <p class="mute" style="margin:6px 0 0">Entries work both ways: any of these found in your text suggests the others.</p>
+        </div>
+        <div class="two">
+          <div class="field">
+            <label for="fTopics">Topics — comma separated</label>
+            <input id="fTopics" list="topicList" placeholder="legal, marketing">
+            <datalist id="topicList"></datalist>
+          </div>
+          <div class="field">
+            <label for="fYear">Year — leave blank for none</label>
+            <input id="fYear" type="number" inputmode="numeric" min="0" max="9999" placeholder="No year">
+          </div>
+        </div>
+        <div class="row">
+          <button class="primary" type="submit" id="saveBtn">Add entry</button>
+          <button type="button" id="cancelEdit" hidden>Cancel</button>
+        </div>
+        <div id="msg" role="status"></div>
+      </form>
+      <details>
+        <summary>Import or export</summary>
+        <p class="mute">Export copies your whole dictionary as JSON. To import, paste the same JSON and press Import; entries are added to what you have.</p>
+        <textarea id="io" rows="5" placeholder='[{"term":"utilize","synonyms":["use"],"topics":["style"],"year":null}]'></textarea>
+        <div class="row" style="margin-top:10px">
+          <button type="button" id="exportBtn">Copy export</button>
+          <button type="button" id="importBtn">Import</button>
+        </div>
+      </details>
+    </section>
+
+    <section aria-label="Entries">
+      <div class="bar"><h2 id="dictTitle">Entries</h2></div>
+      <div class="two" style="margin-bottom:8px">
+        <input id="q" type="search" placeholder="Search entries" aria-label="Search entries">
+        <select id="dTopic" aria-label="Filter by topic"></select>
+      </div>
+      <div class="dl" id="list"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LS = 'synDict.v1';
+let entries = [], db = null, editing = null, history = [];
+const boot = {};
+let selTopics = new Set();
+try { selTopics = new Set(JSON.parse(localStorage.getItem(LS + '.topics') || '[]')); } catch (e) {}
+
+/* ---------- storage ---------- */
+function loadLocal() { try { return JSON.parse(localStorage.getItem(LS) || '[]'); } catch (e) { return []; } }
+function saveLocal() { try { localStorage.setItem(LS, JSON.stringify(entries)); } catch (e) {} }
+const newId = () => 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+function clean(x) {
+  const syn = (Array.isArray(x.synonyms) ? x.synonyms : []).map(s => String(s).trim()).filter(Boolean);
+  const yr = x.year === '' || x.year == null || isNaN(+x.year) ? null : Math.trunc(+x.year);
+  return { term: String(x.term || '').trim(), synonyms: [...new Set(syn)],
+    topics: [...new Set((Array.isArray(x.topics) ? x.topics : []).map(t => String(t).trim().toLowerCase()).filter(Boolean))],
+    year: yr, updated: Date.now() };
+}
+async function put(id, body) {
+  if (db) { await db.collection('entries').doc(id).set(body); }
+  else { const i = entries.findIndex(e => e.id === id); if (i >= 0) entries[i] = { id, ...body }; else entries.push({ id, ...body }); saveLocal(); renderAll(); }
+}
+async function remove(id) {
+  if (db) await db.collection('entries').doc(id).delete();
+  else { entries = entries.filter(e => e.id !== id); saveLocal(); renderAll(); }
+}
+function setStatus(t) { $('status').textContent = t; }
+
+/* ---------- matching ---------- */
+const kind = t => /\n|[.!?].+[.!?]/.test(t.trim()) || t.trim().split(/\s+/).length > 12 ? 'Paragraph' : (t.trim().split(/\s+/).length > 1 ? 'Phrase' : 'Word');
+const W = /[\p{L}\p{N}_]/u;
+function rx(s) {
+  const t = s.trim().replace(/\s+/g, ' ');
+  const body = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+');
+  return new RegExp((W.test(t[0]) ? '(?<![\\p{L}\\p{N}_])' : '') + body + (W.test(t.at(-1)) ? '(?![\\p{L}\\p{N}_])' : ''), 'giu');
+}
+function active() {
+  const y = $('yearSel').value, inc = $('incNull').checked;
+  return entries.filter(e => {
+    if (selTopics.size && !(e.topics || []).some(t => selTopics.has(t))) return false;
+    if (y === 'any') return true;
+    if (y === 'none') return e.year == null;
+    return e.year === +y || (inc && e.year == null);
+  });
+}
+function findIn(line, list) {
+  const hits = [];
+  for (const e of list) {
+    const forms = [e.term, ...(e.synonyms || [])];
+    for (const f of forms) {
+      if (!f.trim()) continue;
+      for (const m of line.matchAll(rx(f))) hits.push({ s: m.index, e: m.index + m[0].length, text: m[0], form: f, entry: e });
+    }
+  }
+  hits.sort((a, b) => a.s - b.s || (b.e - b.s) - (a.e - a.s));
+  const out = []; let end = -1;
+  for (const h of hits) if (h.s >= end) { out.push(h); end = h.e; }
+  return out;
+}
+function matchCase(alt, src) {
+  if (src.length > 1 && src === src.toUpperCase() && src !== src.toLowerCase()) return alt.toUpperCase();
+  if (src[0] && src[0] !== src[0].toLowerCase() && alt[0] === alt[0].toLowerCase()) return alt[0].toUpperCase() + alt.slice(1);
+  return alt;
+}
+
+/* ---------- check view ---------- */
+let lastHits = [];
+function renderCheck() {
+  const text = $('src').value, list = active(), only = $('onlyHits').checked;
+  const lines = text.split('\n');
+  lastHits = lines.map(l => l.trim() ? findIn(l, list) : []);
+  const total = lastHits.reduce((n, h) => n + h.length, 0);
+  $('sumTitle').textContent = text.trim() ? `${total} suggestion${total === 1 ? '' : 's'} in ${lastHits.filter(h => h.length).length} line${lastHits.filter(h => h.length).length === 1 ? '' : 's'}` : 'Suggestions';
+  if (!entries.length) { $('lines').innerHTML = `<div class="empty">Your dictionary is empty. <a href="#dictionary">Add your first entry</a>, then paste text here.</div>`; return; }
+  if (!text.trim()) { $('lines').innerHTML = `<div class="empty">Paste text on the left. Each line gets its own suggestions, using ${list.length} of ${entries.length} entries with the chosen tags.</div>`; return; }
+  const html = lines.map((l, i) => {
+    const hits = lastHits[i];
+    if (!hits.length && (only || !l.trim())) return '';
+    let seg = '', p = 0;
+    hits.forEach(h => { seg += esc(l.slice(p, h.s)) + `<mark>${esc(l.slice(h.s, h.e))}</mark>`; p = h.e; });
+    seg += esc(l.slice(p));
+    const sug = hits.map((h, k) => {
+      const alts = [h.entry.term, ...h.entry.synonyms].filter(a => a.trim().toLowerCase() !== h.form.trim().toLowerCase());
+      const tags = [...(h.entry.topics || []), h.entry.year ?? ''].filter(x => x !== '').join(' · ');
+      return `<div class="s"><b>${esc(h.text)}</b><span class="arrow">→</span>${alts.map((a, j) => `<button class="alt" data-l="${i}" data-k="${k}" data-j="${j}">${esc(matchCase(a, h.text))}</button>`).join('')}${tags ? `<span class="tag">${esc(tags)}</span>` : ''}</div>`;
+    }).join('');
+    return `<div class="ln"><div class="num">${i + 1}</div><div><div class="txt${hits.length ? '' : ' dim'}">${seg || '&nbsp;'}</div>${sug ? `<div class="sug">${sug}</div>` : ''}</div></div>`;
+  }).join('');
+  $('lines').innerHTML = html || `<div class="empty">No matches with the chosen tags. Try other topics or "Any year".</div>`;
+}
+$('lines').addEventListener('click', ev => {
+  const b = ev.target.closest('.alt'); if (!b) return;
+  const i = +b.dataset.l, h = lastHits[i][+b.dataset.k];
+  const alts = [h.entry.term, ...h.entry.synonyms].filter(a => a.trim().toLowerCase() !== h.form.trim().toLowerCase());
+  const lines = $('src').value.split('\n');
+  history.push($('src').value);
+  lines[i] = lines[i].slice(0, h.s) + matchCase(alts[+b.dataset.j], h.text) + lines[i].slice(h.e);
+  $('src').value = lines.join('\n');
+  $('undo').disabled = false; saveDraft(); renderCheck();
+});
+$('undo').onclick = () => { if (!history.length) return; $('src').value = history.pop(); $('undo').disabled = !history.length; saveDraft(); renderCheck(); };
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('src').value); $('copy').textContent = 'Copied'; }
+  catch (e) { $('src').select(); $('copy').textContent = 'Press Ctrl+C'; }
+  setTimeout(() => $('copy').textContent = 'Copy text', 1600);
+};
+let tmr;
+function saveDraft() { try { localStorage.setItem(LS + '.draft', $('src').value); } catch (e) {} }
+$('src').addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(() => { history = []; $('undo').disabled = true; saveDraft(); renderCheck(); }, 250); });
+['yearSel', 'incNull', 'onlyHits'].forEach(id => $(id).addEventListener('change', () => { $('incNull').disabled = ['any', 'none'].includes($('yearSel').value); renderCheck(); }));
+$('topicChips').addEventListener('click', ev => {
+  const c = ev.target.closest('.chip'); if (!c) return;
+  const t = c.dataset.t; selTopics.has(t) ? selTopics.delete(t) : selTopics.add(t);
+  try { localStorage.setItem(LS + '.topics', JSON.stringify([...selTopics])); } catch (e) {}
+  renderFilters(); renderCheck();
+});
+
+function allTopics() { return [...new Set(entries.flatMap(e => e.topics || []))].sort(); }
+function renderFilters() {
+  const tops = allTopics();
+  [...selTopics].forEach(t => { if (!tops.includes(t)) selTopics.delete(t); });
+  $('topicChips').innerHTML = tops.length ? tops.map(t => `<button class="chip" data-t="${esc(t)}" aria-pressed="${selTopics.has(t)}">${esc(t)}</button>`).join('') : '<span class="mute">No topics yet.</span>';
+  $('topicHint').hidden = !tops.length;
+  const years = [...new Set(entries.map(e => e.year).filter(y => y != null))].sort((a, b) => b - a);
+  const cur = $('yearSel').value || 'any';
+  $('yearSel').innerHTML = `<option value="any">Any year</option>` + years.map(y => `<option value="${y}">${y}</option>`).join('') + `<option value="none">No year only</option>`;
+  $('yearSel').value = [...$('yearSel').options].some(o => o.value === cur) ? cur : 'any';
+  $('incNull').disabled = ['any', 'none'].includes($('yearSel').value);
+  $('topicList').innerHTML = tops.map(t => `<option value="${esc(t)}">`).join('');
+  const dt = $('dTopic').value;
+  $('dTopic').innerHTML = `<option value="">All topics</option>` + tops.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+  $('dTopic').value = tops.includes(dt) ? dt : '';
+}
+
+/* ---------- dictionary view ---------- */
+function renderList() {
+  const q = $('q').value.trim().toLowerCase(), t = $('dTopic').value;
+  const list = entries.filter(e => (!t || (e.topics || []).includes(t)) &&
+    (!q || [e.term, ...e.synonyms, ...(e.topics || []), e.year ?? ''].join(' ').toLowerCase().includes(q)))
+    .sort((a, b) => a.term.localeCompare(b.term));
+  $('dictTitle').textContent = `${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}`;
+  $('count').textContent = entries.length ? `(${entries.length})` : '';
+  $('list').innerHTML = list.length ? list.map(e => {
+    const k = kind(e.term);
+    return `<article class="ent">
+      <h3 class="${k === 'Paragraph' ? 'para' : ''}">${esc(e.term)}</h3>
+      <div class="syns">→ ${e.synonyms.map(esc).join(' · ')}</div>
+      <div class="meta"><span class="pill">${k}</span>${(e.topics || []).map(t => `<span class="pill">${esc(t)}</span>`).join('')}<span class="pill y">${e.year == null ? 'No year' : esc(e.year)}</span></div>
+      <div class="acts"><button data-edit="${esc(e.id)}">Edit</button><button class="del" data-del="${esc(e.id)}">Delete</button></div>
+    </article>`;
+  }).join('') : `<div class="empty">${entries.length ? 'No entries match.' : 'No entries yet. Add one with the form.'}</div>`;
+}
+$('list').addEventListener('click', async ev => {
+  const ed = ev.target.closest('[data-edit]'), del = ev.target.closest('[data-del]');
+  if (ed) {
+    const e = entries.find(x => x.id === ed.dataset.edit); if (!e) return;
+    editing = e.id; $('fTerm').value = e.term; $('fSyn').value = e.synonyms.join('\n');
+    $('fTopics').value = (e.topics || []).join(', '); $('fYear').value = e.year ?? '';
+    $('formTitle').textContent = 'Edit entry'; $('saveBtn').textContent = 'Save changes'; $('cancelEdit').hidden = false;
+    $('fTerm').focus(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  if (del) {
+    if (del.dataset.sure) { try { await remove(del.dataset.del); } catch (e) { msg('Could not delete. Try again.'); } }
+    else { del.dataset.sure = 1; del.textContent = 'Confirm delete'; setTimeout(() => { if (del.isConnected) { delete del.dataset.sure; del.textContent = 'Delete'; } }, 3000); }
+  }
+});
+function resetForm() {
+  editing = null; $('form').reset();
+  $('formTitle').textContent = 'Add an entry'; $('saveBtn').textContent = 'Add entry'; $('cancelEdit').hidden = true;
+}
+$('cancelEdit').onclick = resetForm;
+const msg = t => { $('msg').textContent = t; clearTimeout(msg.t); msg.t = setTimeout(() => $('msg').textContent = '', 3500); };
+$('form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const body = clean({ term: $('fTerm').value, synonyms: $('fSyn').value.split('\n'), topics: $('fTopics').value.split(','), year: $('fYear').value });
+  if (!body.term || !body.synonyms.length) return msg('Add the entry and at least one replacement.');
+  $('saveBtn').disabled = true;
+  try { await put(editing || newId(), body); msg(editing ? 'Saved.' : `Added “${body.term.slice(0, 40)}”.`); resetForm(); $('fTerm').focus(); }
+  catch (e) { msg(e?.code === 'quota_exceeded' ? 'The dictionary is full. Delete some entries first.' : 'Could not save. Try again.'); }
+  $('saveBtn').disabled = false;
+});
+$('q').addEventListener('input', renderList);
+$('dTopic').addEventListener('change', renderList);
+$('exportBtn').onclick = async () => {
+  const data = JSON.stringify(entries.map(({ term, synonyms, topics, year }) => ({ term, synonyms, topics, year })), null, 1);
+  $('io').value = data;
+  try { await navigator.clipboard.writeText(data); msg('Export copied.'); } catch (e) { $('io').select(); msg('Export is in the box — copy it.'); }
+};
+$('importBtn').onclick = async () => {
+  let arr; try { arr = JSON.parse($('io').value); } catch (e) { return msg('That is not valid JSON.'); }
+  if (!Array.isArray(arr)) return msg('Paste a list of entries.');
+  let n = 0;
+  for (const x of arr) { const b = clean(x); if (!b.term || !b.synonyms.length) continue; try { await put(newId(), b); n++; } catch (e) { break; } }
+  msg(`Imported ${n} entr${n === 1 ? 'y' : 'ies'}.`); $('io').value = '';
+};
+
+/* ---------- routing & boot ---------- */
+function route() {
+  const d = location.hash === '#dictionary';
+  $('viewDict').hidden = !d; $('viewCheck').hidden = d;
+  $('navDict').setAttribute('aria-current', d ? 'page' : 'false');
+  $('navCheck').setAttribute('aria-current', d ? 'false' : 'page');
+}
+window.addEventListener('hashchange', route);
+function renderAll() { renderFilters(); renderList(); renderCheck(); }
+
+try { $('src').value = localStorage.getItem(LS + '.draft') || ''; } catch (e) {}
+entries = loadLocal(); route(); renderAll();
+
+(async () => {
+  const use = window.claude && typeof window.claude.use === 'function' ? window.claude.use('db') : null;
+  if (!use) { setStatus('Saved in this browser only'); return; }
+  const timer = setTimeout(() => setStatus('Can’t reach saved entries yet…'), 10000);
+  try { db = await use; } catch (e) { db = null; }
+  if (!db) { clearTimeout(timer); setStatus('Saved in this browser only'); return; }
+  const local = loadLocal();
+  db.collection('entries').onSnapshot(async snap => {
+    entries = snap.docs.map(d => { const v = d.data() || {}; return { id: d.id, term: String(v.term || ''), synonyms: Array.isArray(v.synonyms) ? v.synonyms.map(String) : [], topics: Array.isArray(v.topics) ? v.topics.map(String) : [], year: typeof v.year === 'number' ? v.year : null }; }).filter(e => e.term);
+    if (!snap.metadata.fromCache) {
+      clearTimeout(timer); setStatus('Saved to your dictionary');
+      if (snap.empty && local.length && !boot.moved) { boot.moved = true; for (const e of local) { const { id, ...b } = e; try { await db.collection('entries').doc(id || newId()).set(clean(b)); } catch (x) { break; } } }
+    }
+    renderAll();
+  }, () => { clearTimeout(timer); db = null; setStatus('Saved in this browser only'); });
+})();
+
+}
+</script>
+</body>
